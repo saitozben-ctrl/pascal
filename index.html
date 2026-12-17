@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pascal</title>
+<style>
+:root{color-scheme:light dark;--bg:#e9eef5;--fg:#14213d;--card:#fff;--ac:#2743a6}
+@media(prefers-color-scheme:dark){:root{--bg:#101a30;--fg:#e9eef5;--card:#1c2946;--ac:#8fa6ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.5 system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
+h1{margin:0;font:italic 34px Georgia,serif}
+main{flex:1;overflow:auto;padding:0 16px}
+p{background:var(--card);padding:10px 14px;border-radius:14px;white-space:pre-wrap;max-width:90%}
+p.ben{margin-left:auto;border:2px solid var(--ac)}
+footer{padding:12px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button,input[type=text]{font:inherit;padding:12px;border-radius:12px;border:2px solid var(--ac);background:var(--card);color:var(--fg)}
+input[type=text],#konus{grid-column:1/-1}
+#konus{background:var(--ac);color:var(--bg);padding:18px}
+</style>
+</head>
+<body>
+<header><h1>Pascal</h1><button id="ayar">Anahtar</button></header>
+<main id="akis" aria-live="polite"></main>
+<footer>
+<input type="text" id="yazi" placeholder="Yaz ve Enter’a bas" aria-label="Mesaj">
+<button id="konus">Konuş</button>
+<button data-is="Fotoğraftaki nesneleri Türkçe ve kısaca say.">Nesne tanı</button>
+<button data-is="Fotoğraftaki yazıyı olduğu gibi oku. Yazı yoksa bunu söyle.">Yazı oku</button>
+<button id="sus">Sus</button>
+<button id="sil">Sohbeti sil</button>
+<input type="file" id="foto" accept="image/*" capture="environment" hidden>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+let gecmis=[],istek='',mesgul=false;
+const sakla={al:()=>{try{return localStorage.getItem('anahtar')||''}catch{return''}},koy:v=>{try{localStorage.setItem('anahtar',v)}catch{}}};
+let anahtar=sakla.al();
+function yaz(m,ben){const p=document.createElement('p');p.textContent=m;if(ben)p.className='ben';$('akis').append(p);p.scrollIntoView();return p}
+function oku(m){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(m.replace(/[*#]/g,''));u.lang='tr-TR';speechSynthesis.speak(u)}
+function anahtarSor(){const v=prompt('Gemini API anahtarını yapıştır:',anahtar);if(v!==null){anahtar=v.trim();sakla.koy(anahtar)}}
+async function sor(metin,resim){
+  if(mesgul)return;
+  if(!anahtar){anahtarSor();if(!anahtar)return}
+  mesgul=true;
+  yaz(resim?'📷 '+metin:metin,true);
+  const parts=[{text:metin}];
+  if(resim)parts.push({inline_data:{mime_type:'image/jpeg',data:resim}});
+  const bekle=yaz('Düşünüyorum…');
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':anahtar},body:JSON.stringify({
+      system_instruction:{parts:[{text:'Senin adın Pascal. Kişisel bir asistansın. Türkçe, kısa ve samimi cevap ver.'}]},
+      contents:[...gecmis,{role:'user',parts}]})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error?.message||r.status);
+    const cevap=d.candidates?.[0]?.content?.parts?.map(x=>x.text||'').join('')||'Cevap alamadım, tekrar dene.';
+    gecmis=[...gecmis,{role:'user',parts:[{text:metin}]},{role:'model',parts:[{text:cevap}]}].slice(-12);
+    bekle.textContent=cevap;oku(cevap);
+  }catch(e){bekle.textContent='Olmadı. İnterneti ve anahtarı kontrol et.\n'+e.message}
+  mesgul=false;bekle.scrollIntoView();
+}
+$('ayar').onclick=anahtarSor;
+$('sus').onclick=()=>speechSynthesis.cancel();
+$('sil').onclick=()=>{gecmis=[];$('akis').textContent=''};
+$('yazi').onkeydown=e=>{if(e.key==='Enter'&&e.target.value.trim()){sor(e.target.value.trim());e.target.value=''}};
+$('konus').onclick=()=>{
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){yaz('Bu tarayıcı ses tanımıyor. Chrome ile aç.');return}
+  speechSynthesis.cancel();
+  const s=new SR();s.lang='tr-TR';
+  s.onresult=e=>sor(e.results[0][0].transcript);
+  s.onerror=()=>yaz('Seni duyamadım. Mikrofon iznini kontrol edip tekrar dene.');
+  s.onend=()=>$('konus').textContent='Konuş';
+  $('konus').textContent='Dinliyorum…';s.start();
+};
+document.querySelectorAll('[data-is]').forEach(b=>b.onclick=()=>{istek=b.dataset.is;$('foto').click()});
+$('foto').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const img=await createImageBitmap(f),o=Math.min(1,1280/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*o;c.height=img.height*o;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  sor(istek,c.toDataURL('image/jpeg',.8).split(',')[1]);
+};
+yaz('Merhaba, ben Pascal. Başlamak için sağ üstten anahtarını ekle.');
+</script>
+</body>
+</html>
